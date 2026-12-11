@@ -2,7 +2,7 @@
 
 Adds a Dropbear SSH server to the stock firmware of the **Skyworth GN630V** GPON ONT (EcoNet/Airoha EN7523, the AX3000 board `5800-2ATEN22`). The result is a stock image you install from the stock web UI into the inactive bank, so the original stock bank stays as it is. Getting there takes four stages, all without UART: a one-time AlphaWRT bootstrap to read the stock bank, the build, a trial install that returns to stock on the next reboot, and `gn630v-bootbank keep` to make it permanent.
 
-Stock has no SSH server, and its build flags keep telnet off. This mod changes nothing else: the web UI, OMCI, TR-069, Wi-Fi and the header versions the OLT sees are the stock ones.
+Stock has no SSH server, and its build flags keep telnet off. Apart from SSH, the boot-bank tool and the optional block on ISP-side management, the firmware stays stock: the web UI, OMCI, TR-069, Wi-Fi and the header versions the OLT sees are unchanged.
 
 The repository contains no vendor firmware. You build the image from the stock bank of your own unit.
 
@@ -12,7 +12,7 @@ The repository contains no vendor firmware. You build the image from the stock b
 - `/usr/script/gn630v_ssh.sh`, started in the background near the end of `/usr/etc/init.d/rcS`. It:
   - keeps host keys (`ed25519`, `ecdsa-p384`) and `authorized_keys` in `/usr/ubifs/dropbear/`, the jffs2 partition stock mounts read-write;
   - seeds `authorized_keys` from the key file you give `build.sh`;
-  - runs Dropbear with **public-key login only** (`-s`). Stock writes its web UI accounts into `/etc/passwd` as system accounts, all uid 0 with `/bin/sh` (on the Converge units: `admin`, `user` and `user3`). Their web passwords do not open SSH. The one `authorized_keys` serves every user name, so your key gives the same root shell as `admin`, `user` or `user3`. Those weak web passwords still work as root on the serial console; change them in the web UI;
+  - runs Dropbear with **public-key login only** (`-s`);
   - keeps SSH **LAN-only** in two ways. Dropbear listens on `br0`'s IPv4 address alone (no IPv6 listener). Two rules at the top of `INPUT` accept tcp/22 from `br+` (the LAN bridges, Wi-Fi included) and drop it from everything else. Both are needed: the stock IPv4 `INPUT` policy is `ACCEPT` and its WAN rules (`nas*`) drop only its own service ports, not 22, and Linux accepts packets for the LAN address on any interface;
   - every 10 seconds, restarts Dropbear if it has exited or the LAN address changed, and puts its rules back at the top of `INPUT`, in order, if stock rebuilt its iptables chains. The rules are listed in `/usr/script/gn630v_rules.sh`.
 - Optional, with `build.sh --block-isp-inbound`: no management from the ISP side. Rules on the WAN interfaces (`nas+`, and `ppp+` for PPPoE) drop new inbound TCP and UDP 7547. That covers TR-069 connection requests (tcp/udp 7547, which the stock firewall accepts from the WAN), the web UI on 80/443 (which it opens to the TR-069 management VLAN), and any other inbound TCP to the ONT. Forwarded traffic is not touched. The ONT still runs TR-069 outbound: it informs the ACS every interval, and the ACS can read and change settings in those sessions. What stops is the ISP starting a session or opening the web UI on demand, so an app that refreshes ONT data when opened (such as Converge's) shows data from the last periodic inform. IPv6 needs no rule: the stock `INPUT_SPI` chain already drops new connections that do not come from the LAN.
@@ -23,7 +23,11 @@ The repository contains no vendor firmware. You build the image from the stock b
   - `gn630v-bootbank` on its own shows the running bank, the next boot and the mode.
 - `/usr/etc/gn630v-stock-mod.version`, with a per-build ID and the variant (`ssh` or `ssh-blockisp`), and `/usr/etc/gn630v-stock-mod.conf` with the build options.
 - Ownership: `/` and `/usr` are made `root:root`, mode 755. Stock builds them as uid 1024 with `/usr` group-writable, and Dropbear refuses `authorized_keys` below a directory like that. The rootfs is read-only, so this changes nothing that can be written at runtime.
-- `/boaroot/html/gn630v.txt`, a link to `/tmp/gn630v.log`: the boot log of the two scripts below, shown by the stock web server at `http://<ONT>/gn630v.txt`. It records the bank switch, Dropbear's start and errors, the firewall rule and the listening sockets, and holds no keys.
+- `/boaroot/html/gn630v.txt`, a link to `/tmp/gn630v.log`: the boot log of `gn630v-bootbank` and `gn630v_ssh.sh`. The stock web server serves it at `http://<ONT>/gn630v.txt`, readable from the LAN without logging in. It records the bank switch, Dropbear's start and errors, the firewall rules and the listening sockets, and holds no keys or passwords.
+
+### Accounts
+
+Stock writes its web UI accounts into `/etc/passwd` as system accounts, all uid 0 with `/bin/sh` and no `/etc/shadow` (on the Converge units: `admin`, `user` and `user3`). So `admin` over SSH is a root shell. Their web passwords do not open SSH, which takes keys only. One `authorized_keys` serves every user name, so your key also logs in as `user` or `user3`, with the same root shell. Stock still accepts those passwords on the serial console, where the weak factory ones are root logins: change them in the web UI.
 
 ## How the image is built
 
@@ -38,12 +42,12 @@ Rebuilding the stock rootfs unchanged with steps 2 and 3 reproduces the stock im
 
 ## Requirements
 
-- A Skyworth GN630V on its stock firmware, and its stock web UI.
-- `docker`, `podman` or Apple `container`, plus `python3` and `ssh` on the host.
+- A Skyworth GN630V on its stock firmware, and its stock web UI. The mod has been built and booted on a Converge (Philippines) unit; `stock-versions.txt` lists the stock images it has been built from.
+- `docker`, `podman` or Apple `container`, plus `python3` and `ssh` on the host. The build runs in `alpine:3.22` and needs internet access to install packages and to clone squashfs-tools and Dropbear; both are cached in `cache/` after the first build.
 - An OpenSSH public key.
 - No UART: every step goes through the stock web UI or SSH.
 
-Tested stock images are listed in `stock-versions.txt`. The build warns on any other image.
+The build warns on a stock image that is not in `stock-versions.txt`.
 
 ## Stage 1: bootstrap (AlphaWRT, unchanged)
 
@@ -82,7 +86,7 @@ If the session is cut before step 2, the device boots AlphaWRT again; run the sc
 ## Stage 3: install (trial boot)
 
 1. Reboot the bootstrap (or power-cycle it). It comes up on stock.
-2. In the stock web UI, upload `dist/gn630v-…-ssh-tclinux.bin` on the firmware upgrade page. Stock writes it over the bootstrap's bank, switches to it and reboots. The original stock bank is not written.
+2. In the stock web UI, upload `dist/gn630v-…-tclinux.bin` on the firmware upgrade page. Stock writes it over the bootstrap's bank, switches to it and reboots. The original stock bank is not written.
 3. The modded image boots in trial mode: early in boot it points the next boot back at stock, so a reboot or power loss returns to stock.
 4. Log in: `ssh admin@<ONT LAN address>`, the address of the stock web UI (`admin` is uid 0: a root shell), and check:
    ```sh
@@ -93,6 +97,8 @@ If the session is cut before step 2, the device boots AlphaWRT again; run the sc
    # mode:      trial (a reboot returns to bank A; keep it with: gn630v-bootbank keep)
    ```
 5. Plug the fibre back in.
+
+If SSH does not answer, open `http://<ONT LAN address>/gn630v.txt`: the boot log shows how far the scripts got.
 
 ## Stage 4: keep it
 
@@ -128,14 +134,14 @@ With the mod in B, bank A is the only copy of stock on the device. Off the devic
 Install updates from stock, so they replace the old mod and not the original stock:
 
 1. `gn630v-bootbank stock`, then `reboot`. The ONT comes up on the original stock in bank A.
-2. In the stock web UI, upload the new `dist/gn630v-…-ssh-tclinux.bin`. Stock writes it to bank B over the old mod and boots it in trial mode.
+2. In the stock web UI, upload the new `dist/gn630v-…-tclinux.bin`. Stock writes it to bank B over the old mod and boots it in trial mode.
 3. `gn630v-bootbank keep` once it works.
 
 `authorized_keys` and the host keys in `/usr/ubifs/dropbear/` carry over, so the host key stays the same.
 
 ## If something goes wrong
 
-- **SSH does not answer:** reboot or power-cycle the ONT. A build that is not kept returns to stock. The usual causes are a LAN bridge not named `br…` or a stock ACL rule that drops the port before `INPUT`.
+- **SSH does not answer:** read `http://<ONT>/gn630v.txt` first: it shows whether Dropbear started, its errors, and whether the rules are in place. Then reboot or power-cycle the ONT: a build that is not kept returns to stock.
 - **`gn630v-bootbank` says the boot-time switch did not happen:** the next boot still goes to the modded bank. Run `gn630v-bootbank stock` to arm the return to stock, or keep the build.
 - **Host key changes on every boot:** `/usr/ubifs` was not mounted, and the script fell back to `/tmp/dropbear`.
 - **The modded image does not boot at all:** the trial switch runs from `rcS`, so a failure before `rcS` (the stock kernel unable to read the repacked rootfs) leaves the flag on the modded bank. That is the one case that needs the UART console (header `JM01`, 115200 8N1, 3.3 V) and the AlphaWRT [recovery steps](https://github.com/idiazraz/gn630v-alphawrt/blob/main/docs/RECOVERY.md); U-Boot switches banks by itself only when it cannot parse an image. The mod keeps the stock kernel, device tree and files, adds files, and repacks the rootfs with the stock compression settings. Anything that fails after the start of `rcS` is undone by a reboot.
@@ -151,6 +157,17 @@ Install updates from stock, so they replace the old mod and not the original sto
 - **Without SSH:** upload the saved `stock/…-tclinux.bin` in the web UI of the modded firmware. It is the original bank, so the web UI writes the same stock bytes into the inactive bank, the original stock one, and boots it.
 
 To go back to AlphaWRT, revert to stock first, then upload the AlphaWRT `*-tclinux-factory.bin` from the stock web UI: it replaces the modded bank. Uploading it from the modded firmware would overwrite the original stock bank instead (see [The stock bank while the mod runs](#the-stock-bank-while-the-mod-runs)).
+
+## Tests
+
+The device scripts run on the stock busybox 1.00 `sh`, which has no `$((...))` and lacks `tr`, `tail`, `printf`, `xargs` and `grep -o`; the build refuses `$((...))` in them.
+
+```sh
+container run --rm -v "$PWD:/repo" docker.io/library/alpine:3.22 sh /repo/tests/test-bootbank.sh
+container run --rm -v "$PWD:/repo" docker.io/library/alpine:3.22 sh /repo/tests/test-rules.sh
+```
+
+(`docker run` works the same way.) `test-bootbank.sh` runs `gn630v-bootbank` against a fake vendor `mtd` and simulated partitions: trial switch, keep, a new build after keep, stock, and the cases where it must not write. `test-rules.sh` runs the INPUT rule table against a fake `iptables`: with and without `--block-isp-inbound`, after a flush, and after a stock rule lands above the mod's.
 
 ## Credits
 
