@@ -14,13 +14,14 @@ The repository contains no vendor firmware. You build the image from the stock b
   - seeds `authorized_keys` from the key file you give `build.sh`;
   - runs Dropbear with **public-key login only** (`-s`), as `admin` (uid 0, the only stock account);
   - keeps SSH **LAN-only** in two ways. Dropbear listens on `br0`'s IPv4 address alone (no IPv6 listener). Two rules at the top of `INPUT` accept tcp/22 from `br+` (the LAN bridges, Wi-Fi included) and drop it from everything else. Both are needed: the stock IPv4 `INPUT` policy is `ACCEPT` and its WAN rules (`nas*`) drop only its own service ports, not 22, and Linux accepts packets for the LAN address on any interface;
-  - every 10 seconds, restarts Dropbear if it has exited or the LAN address changed, and puts the two rules back if stock rebuilt its iptables chains.
+  - every 10 seconds, restarts Dropbear if it has exited or the LAN address changed, and puts its rules back at the top of `INPUT`, in order, if stock rebuilt its iptables chains. The rules are listed in `/usr/script/gn630v_rules.sh`.
+- Optional, with `build.sh --block-isp-inbound`: no management from the ISP side. Rules on the WAN interfaces (`nas+`, and `ppp+` for PPPoE) drop new inbound TCP and UDP 7547. That covers TR-069 connection requests (tcp/udp 7547, which the stock firewall accepts from the WAN), the web UI on 80/443 (which it opens to the TR-069 management VLAN), and any other inbound TCP to the ONT. Forwarded traffic is not touched. The ONT still runs TR-069 outbound: it informs the ACS every interval, and the ACS can read and change settings in those sessions. What stops is the ISP starting a session or opening the web UI on demand, so an app that refreshes ONT data when opened (such as Converge's) shows data from the last periodic inform. IPv6 needs no rule: the stock `INPUT_SPI` chain already drops new connections that do not come from the LAN.
 - `/usr/bin/gn630v-bootbank`, which picks the bank U-Boot boots next. It reads and writes the boot flag (one byte at offset `0x200000` of `reservearea`) with the vendor `/userfs/bin/mtd`, the same commands the stock firmware uses for its own bank switch.
   - `gn630v-bootbank boot` runs from `rcS` right after `/usr/ubifs` is mounted. Unless this build is kept, it points the next boot back at the other bank, the original stock. So the modded image boots in **trial mode**: a reboot or power loss returns to stock. It only writes after checking that the flag matches the bank U-Boot booted (`bootflag=` on the kernel command line) and that the other bank holds an image.
   - `gn630v-bootbank keep` makes the running build permanent: it points the flag at this bank and records the build ID in `/usr/ubifs/gn630v-stock-mod/keep`. A newly installed build starts in trial mode again.
   - `gn630v-bootbank stock` points the next boot at the original stock bank and drops the keep marker.
   - `gn630v-bootbank` on its own shows the running bank, the next boot and the mode.
-- `/usr/etc/gn630v-stock-mod.version`, with a per-build ID.
+- `/usr/etc/gn630v-stock-mod.version`, with a per-build ID and the variant (`ssh` or `ssh-blockisp`), and `/usr/etc/gn630v-stock-mod.conf` with the build options.
 - Ownership: `/` and `/usr` are made `root:root`, mode 755. Stock builds them as uid 1024 with `/usr` group-writable, and Dropbear refuses `authorized_keys` below a directory like that. The rootfs is read-only, so this changes nothing that can be written at runtime.
 - `/boaroot/html/gn630v.txt`, a link to `/tmp/gn630v.log`: the boot log of the two scripts below, shown by the stock web server at `http://<ONT>/gn630v.txt`. It records the bank switch, Dropbear's start and errors, the firewall rule and the listening sockets, and holds no keys.
 
@@ -68,7 +69,7 @@ The script:
 1. finds the bank whose header is not AlphaWRT;
 2. sets the boot flag to that stock bank with `alphawrt-bootbank`, so any reboot or power loss from then on boots stock (`--keep-boot-bank` skips this);
 3. reads the stock bank over SSH and saves it as `stock/<version>-<customer-version>-<sha>-tclinux.bin`;
-4. writes `dist/gn630v-<version>-<customer-version>-ssh-tclinux.bin`.
+4. writes `dist/gn630v-<version>-<customer-version>-ssh-tclinux.bin` (`-ssh-blockisp-` with `--block-isp-inbound`).
 
 If the session is cut before step 2, the device boots AlphaWRT again; run the script again.
 

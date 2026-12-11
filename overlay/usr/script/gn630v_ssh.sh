@@ -47,15 +47,14 @@ start_dropbear() {
 	log "dropbear started on $ip:22, pid $!"
 }
 
-ACCEPT_RULE="-i br+ -p tcp --dport 22 -j ACCEPT"
-DROP_RULE="-p tcp --dport 22 -j DROP"
-rules_ok() {
-	iptables -nvL INPUT 1 2>/dev/null | grep -q 'ACCEPT.*br+.*dpt:22' &&
-	iptables -nvL INPUT 2 2>/dev/null | grep -q 'DROP.*dpt:22'
-}
+BLOCK_ISP_INBOUND=0
+[ -f /usr/etc/gn630v-stock-mod.conf ] && . /usr/etc/gn630v-stock-mod.conf
+. /usr/script/gn630v_rules.sh
+write_rules
+log "rules: SSH LAN-only$([ "$BLOCK_ISP_INBOUND" = 1 ] && echo ', ISP inbound blocked (new TCP and UDP 7547 on nas+/ppp+)')"
 
 # Stock rebuilds its iptables chains when its configuration changes, so every
-# 10 s put the two rules back at the top of INPUT if they are gone, restart
+# 10 s put the rules (gn630v_rules.sh) back at the top of INPUT if they moved, restart
 # Dropbear if it exited, and move it if the LAN address changed.
 first=1
 while true; do
@@ -69,17 +68,14 @@ while true; do
 		start_dropbear
 	fi
 	if ! rules_ok; then
-		while iptables -D INPUT $ACCEPT_RULE 2>/dev/null; do :; done
-		while iptables -D INPUT $DROP_RULE 2>/dev/null; do :; done
-		iptables -I INPUT 1 $ACCEPT_RULE
-		iptables -I INPUT 2 $DROP_RULE
-		if rules_ok; then log "iptables: tcp/22 accepted from br+ and dropped from elsewhere"
-		else log "iptables: could not put the tcp/22 rules at the top of INPUT"; fi
+		apply_rules
+		if rules_ok; then log "iptables: rules in place at the top of INPUT ($(grep -c . "$RULES"))"
+		else log "iptables: could not put the rules at the top of INPUT"; fi
 	fi
 	if [ $first = 1 ]; then
 		sleep 5
 		log "listening: $(netstat -ltn 2>/dev/null | grep ':22 ' | awk '{printf "%s ", $4}')"
-		log "INPUT head: $(iptables -nvL INPUT 2>/dev/null | awk 'NR>=3 && NR<=5 {$1=$1; printf "%s | ", $0}')"
+		log "INPUT head: $(iptables -nvL INPUT 2>/dev/null | awk 'NR>=3 && NR<=9 {$1=$1; printf "%s | ", $0}')"
 		first=0
 	fi
 	sleep 10

@@ -9,6 +9,7 @@ cd "$REPO_DIR"
 FROM_DEVICE=""
 FROM_FILE=""
 KEEP_BOOT_BANK=0
+BLOCK_ISP_INBOUND=0
 AUTH_KEYS=""
 OUT_DIR="$REPO_DIR/dist"
 CACHE_DIR="$REPO_DIR/cache"
@@ -35,6 +36,9 @@ Options:
   --cache-dir <dir>         Cache for the Dropbear build (default: ./cache)
   --runtime <name>          docker, podman or container (Apple); auto-detected
   --rebuild-dropbear        Rebuild Dropbear even if cached
+  --block-isp-inbound       Drop new inbound TCP and UDP 7547 on the WAN interfaces: no
+                            TR-069 connection requests and no web UI from the ISP side
+                            (outbound informs still run). Adds "-blockisp" to the name.
   --keep-boot-bank          With --from-device: leave the boot flag as it is (by default
                             the next boot goes to the stock bank)
   -h, --help                Show this help
@@ -51,6 +55,7 @@ while [ $# -gt 0 ]; do
     --runtime)          RUNTIME="$2"; shift 2 ;;
     --rebuild-dropbear) REBUILD_DROPBEAR=1; shift ;;
     --keep-boot-bank)   KEEP_BOOT_BANK=1; shift ;;
+    --block-isp-inbound) BLOCK_ISP_INBOUND=1; shift ;;
     -h|--help)          usage; exit 0 ;;
     *)                  echo "Unknown option: $1" >&2; usage; exit 1 ;;
   esac
@@ -141,8 +146,9 @@ fi
 cp "$STOCK" "$WORK/in/stock.bin"
 cp "$AUTH_KEYS" "$WORK/in/authorized_keys"
 STOCK_STEM="$(basename "$STOCK" -tclinux.bin)"
-OUT_NAME="gn630v-${STOCK_STEM%-*}-ssh-tclinux.bin"
-MOD_VERSION="gn630v-stock-mod $(git -C "$REPO_DIR" describe --always --dirty 2>/dev/null || echo unknown) dropbear-$DROPBEAR_REV"
+VARIANT="ssh"; [ "$BLOCK_ISP_INBOUND" = 1 ] && VARIANT="ssh-blockisp"
+OUT_NAME="gn630v-${STOCK_STEM%-*}-$VARIANT-tclinux.bin"
+MOD_VERSION="gn630v-stock-mod $(git -C "$REPO_DIR" describe --always --dirty 2>/dev/null || echo unknown) dropbear-$DROPBEAR_REV $VARIANT"
 
 echo "==> Building in $BUILDER_IMAGE ($RUNTIME)"
 mkdir -p "$WORK/out" "$WORK/cache"
@@ -151,6 +157,7 @@ cp -Rp "$CACHE_DIR"/. "$WORK/cache/" 2>/dev/null || true
   -v "$REPO_DIR:/repo" -v "$WORK:/work" \
   -e "OUT_NAME=$OUT_NAME" -e "MOD_VERSION=$MOD_VERSION" \
   -e "DROPBEAR_REV=$DROPBEAR_REV" -e "REBUILD_DROPBEAR=$REBUILD_DROPBEAR" \
+  -e "BLOCK_ISP_INBOUND=$BLOCK_ISP_INBOUND" \
   "$BUILDER_IMAGE" sh /repo/scripts/build-in-container.sh
 cp -Rp "$WORK/cache"/. "$CACHE_DIR/" 2>/dev/null || true
 cp "$WORK/out/$OUT_NAME" "$OUT_DIR/$OUT_NAME"

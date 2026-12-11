@@ -34,6 +34,9 @@ ln -s dropbearmulti "$R/usr/sbin/dropbear"
 ln -s ../sbin/dropbearmulti "$R/usr/bin/dropbearkey"
 ln -s ../sbin/dropbearmulti "$R/usr/bin/scp"
 install -m 755 /repo/overlay/usr/script/gn630v_ssh.sh "$R/usr/script/gn630v_ssh.sh"
+install -m 644 /repo/overlay/usr/script/gn630v_rules.sh "$R/usr/script/gn630v_rules.sh"
+echo "BLOCK_ISP_INBOUND=${BLOCK_ISP_INBOUND:-0}" > "$R/usr/etc/gn630v-stock-mod.conf"
+echo "    BLOCK_ISP_INBOUND=${BLOCK_ISP_INBOUND:-0}"
 install -m 755 /repo/overlay/usr/bin/gn630v-bootbank "$R/usr/bin/gn630v-bootbank"
 # boot log readable in the logged-in stock web UI (Boa: DocumentRoot /boaroot/html, DefaultType text/plain)
 [ -d "$R/boaroot/html" ] && [ ! -e "$R/boaroot/html/gn630v.txt" ]
