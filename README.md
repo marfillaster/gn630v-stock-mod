@@ -98,9 +98,36 @@ When the modded image works for you, make it permanent over SSH:
 gn630v-bootbank keep
 ```
 
-From then on it boots the modded bank until you run `gn630v-bootbank stock`. Each new build starts in trial mode again, so repeat this after installing an update.
+From then on it boots the modded bank until you run `gn630v-bootbank stock`. Each new build starts in trial mode again, so repeat this after installing an update (see [Update the mod](#update-the-mod)).
 
 In trial mode the boot flag points at the stock bank while the modded one runs. The stock OMCI agent reads the flag when it starts, so it may report the stock bank as the active image to the OLT. Both banks carry the same firmware version, so the OLT sees the same version either way.
+
+## The stock bank while the mod runs
+
+The examples below have the mod in bank B and the original stock in bank A; swap the letters if yours are the other way round (`gn630v-bootbank` shows which).
+
+Reverting to stock copies nothing. `gn630v-bootbank stock`, or a reboot during a trial, only moves the boot flag to bank A, and U-Boot boots the stock firmware that has been there all along. The mod never writes bank A.
+
+Bank A is also the inactive bank, and the stock firmware writes every new image to the inactive bank. While the mod runs in B, anything flashed lands in A:
+
+| Flashed while the mod runs in B | Goes to | Result |
+|---|---|---|
+| The saved `stock/…-tclinux.bin`, via the web UI | bank A | The same bytes again: A stays the original stock and the flag moves to A. |
+| A new mod build, via the web UI | bank A | Replaces the original stock. |
+| The AlphaWRT factory image, via the web UI | bank A | Replaces the original stock. |
+| Firmware the ISP pushes over OMCI | bank A | Replaces the original stock with the ISP's image, which the ISP may also activate. |
+
+With the mod in B, bank A is the only copy of stock on the device. Off the device, keep the `stock/…-tclinux.bin` that `build.sh` saved: it can be flashed back from the web UI of whatever is running if bank A is ever overwritten.
+
+## Update the mod
+
+Install updates from stock, so they replace the old mod and not the original stock:
+
+1. `gn630v-bootbank stock`, then `reboot`. The ONT comes up on the original stock in bank A.
+2. In the stock web UI, upload the new `dist/gn630v-…-ssh-tclinux.bin`. Stock writes it to bank B over the old mod and boots it in trial mode.
+3. `gn630v-bootbank keep` once it works.
+
+`authorized_keys` and the host keys in `/usr/ubifs/dropbear/` carry over, so the host key stays the same.
 
 ## If something goes wrong
 
@@ -119,7 +146,7 @@ In trial mode the boot flag points at the stock bank while the modded one runs. 
 - **Kept build:** `gn630v-bootbank stock`, then `reboot`.
 - **Without SSH:** upload the saved `stock/…-tclinux.bin` in the web UI of the modded firmware. It is the original bank, so the web UI writes the same stock bytes into the inactive bank, the original stock one, and boots it.
 
-To go back to AlphaWRT, revert to stock first, then upload the AlphaWRT `*-tclinux-factory.bin` from the stock web UI: it replaces the modded bank. Uploading it from the modded firmware would overwrite the original stock bank instead.
+To go back to AlphaWRT, revert to stock first, then upload the AlphaWRT `*-tclinux-factory.bin` from the stock web UI: it replaces the modded bank. Uploading it from the modded firmware would overwrite the original stock bank instead (see [The stock bank while the mod runs](#the-stock-bank-while-the-mod-runs)).
 
 ## Credits
 
