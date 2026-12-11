@@ -12,8 +12,9 @@ The repository contains no vendor firmware. You build the image from the stock b
 - `/usr/script/gn630v_ssh.sh`, started in the background near the end of `/usr/etc/init.d/rcS`. It:
   - keeps host keys (`ed25519`, `ecdsa-p384`) and `authorized_keys` in `/usr/ubifs/dropbear/`, the jffs2 partition stock mounts read-write;
   - seeds `authorized_keys` from the key file you give `build.sh`;
-  - runs Dropbear on port 22 with **public-key login only** (`-s`), as `admin` (uid 0, the only stock account);
-  - every minute, restarts Dropbear if it has exited and keeps one `ACCEPT` rule for tcp/22 from `br+` (the LAN bridges) at the top of `INPUT`, since stock rebuilds its iptables chains when its configuration changes.
+  - runs Dropbear with **public-key login only** (`-s`), as `admin` (uid 0, the only stock account);
+  - keeps SSH **LAN-only** in two ways. Dropbear listens on `br0`'s IPv4 address alone (no IPv6 listener). Two rules at the top of `INPUT` accept tcp/22 from `br+` (the LAN bridges, Wi-Fi included) and drop it from everything else. Both are needed: the stock IPv4 `INPUT` policy is `ACCEPT` and its WAN rules (`nas*`) drop only its own service ports, not 22, and Linux accepts packets for the LAN address on any interface;
+  - every 10 seconds, restarts Dropbear if it has exited or the LAN address changed, and puts the two rules back if stock rebuilt its iptables chains.
 - `/usr/bin/gn630v-bootbank`, which picks the bank U-Boot boots next. It reads and writes the boot flag (one byte at offset `0x200000` of `reservearea`) with the vendor `/userfs/bin/mtd`, the same commands the stock firmware uses for its own bank switch.
   - `gn630v-bootbank boot` runs from `rcS` right after `/usr/ubifs` is mounted. Unless this build is kept, it points the next boot back at the other bank, the original stock. So the modded image boots in **trial mode**: a reboot or power loss returns to stock. It only writes after checking that the flag matches the bank U-Boot booted (`bootflag=` on the kernel command line) and that the other bank holds an image.
   - `gn630v-bootbank keep` makes the running build permanent: it points the flag at this bank and records the build ID in `/usr/ubifs/gn630v-stock-mod/keep`. A newly installed build starts in trial mode again.

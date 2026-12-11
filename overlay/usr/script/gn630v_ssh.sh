@@ -31,34 +31,56 @@ for t in ed25519 ecdsa; do
 	log "dropbearkey $t: exit $? $(echo "$out" | sed -n '$p')"
 done
 
+lan_ip() { ifconfig br0 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p'; }
+
+# LAN only: Dropbear listens on br0's IPv4 address alone (no IPv6 listener),
+# and INPUT drops tcp/22 from anything but the LAN bridges. Both are needed:
+# Linux accepts packets for the LAN address on any interface, and the stock
+# IPv4 INPUT policy is ACCEPT with no rule for port 22 on its WAN interfaces.
 start_dropbear() {
-	/usr/sbin/dropbear -F -E -s -p 22 -D "$D" \
+	ip=$(lan_ip)
+	if [ -z "$ip" ]; then log "br0 has no IPv4 address yet; not starting dropbear"; return 1; fi
+	/usr/sbin/dropbear -F -E -s -p "$ip:22" -D "$D" \
 		-r "$D/dropbear_ed25519_host_key" -r "$D/dropbear_ecdsa_host_key" 2>> $LOG &
 	echo $! > /tmp/dropbear.pid
-	log "dropbear started, pid $!"
+	echo "$ip" > /tmp/dropbear.ip
+	log "dropbear started on $ip:22, pid $!"
 }
 
-# Stock rebuilds its iptables chains when its configuration changes, so keep
-# one LAN accept rule for tcp/22 at the top of INPUT, and restart Dropbear if
-# it exits.
-RULE="-i br+ -p tcp --dport 22 -j ACCEPT"
+ACCEPT_RULE="-i br+ -p tcp --dport 22 -j ACCEPT"
+DROP_RULE="-p tcp --dport 22 -j DROP"
+rules_ok() {
+	iptables -nvL INPUT 1 2>/dev/null | grep -q 'ACCEPT.*br+.*dpt:22' &&
+	iptables -nvL INPUT 2 2>/dev/null | grep -q 'DROP.*dpt:22'
+}
+
+# Stock rebuilds its iptables chains when its configuration changes, so every
+# 10 s put the two rules back at the top of INPUT if they are gone, restart
+# Dropbear if it exited, and move it if the LAN address changed.
 first=1
 while true; do
 	pid=$(cat /tmp/dropbear.pid 2>/dev/null)
+	if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ "$(lan_ip)" != "$(cat /tmp/dropbear.ip 2>/dev/null)" ]; then
+		log "LAN address changed to $(lan_ip); restarting dropbear"
+		kill "$pid"; sleep 1; pid=""
+	fi
 	if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
 		[ -n "$pid" ] && log "dropbear (pid $pid) exited, restarting"
 		start_dropbear
 	fi
-	if ! iptables -nvL INPUT 1 2>/dev/null | grep -q 'ACCEPT.*br+.*dpt:22'; then
-		while iptables -D INPUT $RULE 2>/dev/null; do :; done
-		iptables -I INPUT 1 $RULE
-		log "iptables: inserted LAN accept for tcp/22 (exit $?)"
+	if ! rules_ok; then
+		while iptables -D INPUT $ACCEPT_RULE 2>/dev/null; do :; done
+		while iptables -D INPUT $DROP_RULE 2>/dev/null; do :; done
+		iptables -I INPUT 1 $ACCEPT_RULE
+		iptables -I INPUT 2 $DROP_RULE
+		if rules_ok; then log "iptables: tcp/22 accepted from br+ and dropped from elsewhere"
+		else log "iptables: could not put the tcp/22 rules at the top of INPUT"; fi
 	fi
 	if [ $first = 1 ]; then
 		sleep 5
-		log "listening: $(netstat -ltn 2>/dev/null | grep -c ':22 ') socket(s) on :22; LAN: $(ifconfig 2>/dev/null | awk '/^br/ {printf "%s ", $1}')"
+		log "listening: $(netstat -ltn 2>/dev/null | grep ':22 ' | awk '{printf "%s ", $4}')"
 		log "INPUT head: $(iptables -nvL INPUT 2>/dev/null | awk 'NR>=3 && NR<=5 {$1=$1; printf "%s | ", $0}')"
 		first=0
 	fi
-	sleep 60
+	sleep 10
 done
