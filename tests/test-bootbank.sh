@@ -6,7 +6,7 @@ set -u
 BB=/repo/overlay/usr/bin/gn630v-bootbank
 T=$(mktemp -d)
 FAIL=0
-export GN630V_MTD="$T/mtd" GN630V_CMDLINE="$T/cmdline" GN630V_MOUNTS="$T/mounts" \
+export GN630V_LOG="$T/log" GN630V_MTD="$T/mtd" GN630V_CMDLINE="$T/cmdline" GN630V_MOUNTS="$T/mounts" \
        GN630V_STATE="$T/ubifs/gn630v-stock-mod" GN630V_VERSION="$T/version"
 
 cat > "$T/mtd" <<EOS

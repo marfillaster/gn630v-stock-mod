@@ -6,6 +6,10 @@ IN=/work/in OUT=/work/out CACHE=/work/cache
 T=/tmp/mod   # unsquashfs must create device nodes, which the shared mount refuses
 DB="$CACHE/dropbearmulti-${DROPBEAR_REV:-c5c9b90e}"
 
+# The stock busybox sh is built without arithmetic: $((...)) is a syntax error there.
+if grep -nE '^[^#]*\$\(\(' /repo/overlay/usr/bin/* /repo/overlay/usr/script/*; then
+  echo "ERROR: \$((...)) in a device script; the stock shell cannot run it (use expr)" >&2; exit 1
+fi
 sh /repo/scripts/setup-builder.sh
 python3 /repo/scripts/tclinux.py verify "$IN/stock.bin" >/dev/null || {
   python3 /repo/scripts/tclinux.py verify "$IN/stock.bin"; exit 1; }
@@ -25,6 +29,9 @@ ln -s ../sbin/dropbearmulti "$R/usr/bin/dropbearkey"
 ln -s ../sbin/dropbearmulti "$R/usr/bin/scp"
 install -m 755 /repo/overlay/usr/script/gn630v_ssh.sh "$R/usr/script/gn630v_ssh.sh"
 install -m 755 /repo/overlay/usr/bin/gn630v-bootbank "$R/usr/bin/gn630v-bootbank"
+# boot log readable in the logged-in stock web UI (Boa: DocumentRoot /boaroot/html, DefaultType text/plain)
+[ -d "$R/boaroot/html" ] && [ ! -e "$R/boaroot/html/gn630v.txt" ]
+ln -s /tmp/gn630v.log "$R/boaroot/html/gn630v.txt"
 mkdir -p "$R/usr/etc/dropbear"
 install -m 600 "$IN/authorized_keys" "$R/usr/etc/dropbear/authorized_keys"
 # a build ID ties "gn630v-bootbank keep" to this exact build

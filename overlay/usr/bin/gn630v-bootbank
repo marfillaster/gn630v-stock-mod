@@ -19,7 +19,11 @@ STATE="${GN630V_STATE:-/usr/ubifs/gn630v-stock-mod}"
 ID="$(cat "${GN630V_VERSION:-/usr/etc/gn630v-stock-mod.version}" 2>/dev/null)"
 OFF=2097152
 
-log() { echo "gn630v-bootbank: $*"; echo "gn630v-bootbank: $*" 2>/dev/null >/dev/console; }
+log() {
+	echo "gn630v-bootbank: $*"
+	echo "gn630v-bootbank: $*" 2>/dev/null >/dev/console
+	echo "$(cut -d' ' -f1 /proc/uptime 2>/dev/null)s bootbank: $*" 2>/dev/null >> "${GN630V_LOG:-/tmp/gn630v.log}"
+}
 die() { log "$*"; exit 1; }
 
 running() { sed -n 's/.*[[:space:]]bootflag=\([01]\).*/\1/p' "$CMDLINE"; }
@@ -55,7 +59,8 @@ kept() { [ -f "$STATE/keep" ] && [ "$(cat "$STATE/keep")" = "$1|$ID" ]; }
 
 r=$(running)
 [ "$r" = 0 ] || [ "$r" = 1 ] || die "no bootflag= on the kernel command line"
-o=$((1 - r))
+# no $((...)): the stock busybox sh is built without arithmetic
+if [ "$r" = 1 ]; then o=0; else o=1; fi
 
 case "$1" in
 "")
@@ -89,6 +94,7 @@ boot)
 	# the flag is not where expected (or was already moved), so never write.
 	[ "$n" = "$r" ] || { log "flag already points at bank $(letter "$n"); leaving it"; exit 0; }
 	case "$(bank_header "$o")" in HDR2\ *) ;; *) die "bank $(letter "$o") holds no image; staying on bank $(letter "$r")" ;; esac
+	log "running bank $(letter "$r"), flag $(letter "$n"); switching the next boot to bank $(letter "$o")"
 	write_flag "$o" || die "writing the boot flag failed"
 	log "trial boot: the next boot returns to bank $(letter "$o"); run 'gn630v-bootbank keep' to keep this build"
 	;;
