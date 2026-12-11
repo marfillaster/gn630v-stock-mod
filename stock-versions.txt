@@ -1,0 +1,3 @@
+# sha256 of stock bank images (trimmed to the HDR2 length) this mod has been built from.
+# sha256                                                            version            customer  notes
+9b307e89965da516f80e4a177f2fa803936ed468748fb046d4ea4780f2be8b68  7.3.267.700_v013   V1.0.0.1  Converge (PH) GN630V AX3000, board 5800-2ATEN22

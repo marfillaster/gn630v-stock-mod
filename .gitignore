@@ -1,0 +1,7 @@
+stock/
+dist/
+cache/
+work/
+tmp/
+*.bin
+.DS_Store
