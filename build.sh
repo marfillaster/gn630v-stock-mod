@@ -8,6 +8,7 @@ cd "$REPO_DIR"
 
 FROM_DEVICE=""
 FROM_FILE=""
+KEEP_BOOT_BANK=0
 AUTH_KEYS=""
 OUT_DIR="$REPO_DIR/dist"
 CACHE_DIR="$REPO_DIR/cache"
@@ -21,8 +22,9 @@ usage() {
 Usage: ./build.sh (--from-device <ssh-target> | --from-file <stock.bin>) --authorized-keys <file> [options]
 
 Input (one of):
-  --from-device <target>    SSH target of a GN630V running AlphaWRT, e.g. root@192.168.1.1.
-                            The stock bank is found by its header and read into ./stock/.
+  --from-device <target>    SSH target of a GN630V running AlphaWRT (the bootstrap), e.g.
+                            root@192.168.1.1. The stock bank is found by its header, set as
+                            the next boot bank, and read into ./stock/.
   --from-file <file>        A stock bank image (HDR2 tclinux), e.g. one saved earlier in ./stock/.
 
 Required:
@@ -33,6 +35,8 @@ Options:
   --cache-dir <dir>         Cache for the Dropbear build (default: ./cache)
   --runtime <name>          docker, podman or container (Apple); auto-detected
   --rebuild-dropbear        Rebuild Dropbear even if cached
+  --keep-boot-bank          With --from-device: leave the boot flag as it is (by default
+                            the next boot goes to the stock bank)
   -h, --help                Show this help
 EOF
 }
@@ -46,6 +50,7 @@ while [ $# -gt 0 ]; do
     --cache-dir)        CACHE_DIR="$2"; shift 2 ;;
     --runtime)          RUNTIME="$2"; shift 2 ;;
     --rebuild-dropbear) REBUILD_DROPBEAR=1; shift ;;
+    --keep-boot-bank)   KEEP_BOOT_BANK=1; shift ;;
     -h|--help)          usage; exit 0 ;;
     *)                  echo "Unknown option: $1" >&2; usage; exit 1 ;;
   esac
@@ -111,6 +116,14 @@ print(h[:4].decode("latin-1"), h[16:48].split(b"\0")[0].strip().decode("latin-1"
     fi
   done
   [ -n "$STOCK_PARTS" ] || { echo "ERROR: no stock bank found on $FROM_DEVICE" >&2; exit 1; }
+  # The bootstrap is only needed for this read: point the boot flag back at the
+  # stock bank first, so any reboot or power loss from here on boots stock.
+  if [ "$KEEP_BOOT_BANK" = 0 ]; then
+    echo "==> Setting the next boot to the stock bank ($STOCK_BANK)"
+    ssh "$FROM_DEVICE" "alphawrt-bootbank $STOCK_BANK" | sed 's/^/    /'
+    ssh "$FROM_DEVICE" alphawrt-bootbank | grep -q "^next boot: bank $STOCK_BANK\$" \
+      || { echo "ERROR: the next boot bank is not $STOCK_BANK; check alphawrt-bootbank on the device" >&2; exit 1; }
+  fi
   echo "==> Reading stock bank $STOCK_BANK ($STOCK_PARTS)"
   ssh "$FROM_DEVICE" "cat $STOCK_PARTS" > "$WORK/raw.bin"
   FROM_FILE="$(save_stock "$WORK/raw.bin")"
