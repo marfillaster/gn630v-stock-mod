@@ -20,6 +20,8 @@ The repository contains no vendor firmware. You build the image from the stock b
   - `gn630v-bootbank stock` points the next boot at the original stock bank and drops the keep marker.
   - `gn630v-bootbank` on its own shows the running bank, the next boot and the mode.
 - `/usr/etc/gn630v-stock-mod.version`, with a per-build ID.
+- Ownership: `/` and `/usr` are made `root:root`, mode 755. Stock builds them as uid 1024 with `/usr` group-writable, and Dropbear refuses `authorized_keys` below a directory like that. The rootfs is read-only, so this changes nothing that can be written at runtime.
+- `/boaroot/html/gn630v.txt`, a link to `/tmp/gn630v.log`: the boot log of the two scripts below, shown by the stock web server at `http://<ONT>/gn630v.txt`. It records the bank switch, Dropbear's start and errors, the firewall rule and the listening sockets, and holds no keys.
 
 ## How the image is built
 

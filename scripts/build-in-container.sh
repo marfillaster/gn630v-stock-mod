@@ -22,6 +22,12 @@ unsquashfs -no-progress -d "$T/root" "$T/stock.sqfs" >/dev/null
 R="$T/root"
 
 echo "==> Adding Dropbear"
+# Dropbear trusts authorized_keys only if every directory above it is owned by
+# root (or the user) and not group/other-writable. Stock builds / and /usr as
+# uid 1024 with /usr group-writable; the rootfs is a read-only squashfs, so
+# owning them by root changes nothing that can be written at runtime.
+chown 0:0 "$R" "$R/usr"
+chmod 755 "$R" "$R/usr"
 [ ! -e "$R/usr/sbin/dropbear" ] || { echo "ERROR: rootfs already has /usr/sbin/dropbear (already modded?)" >&2; exit 1; }
 install -m 755 "$DB" "$R/usr/sbin/dropbearmulti"
 ln -s dropbearmulti "$R/usr/sbin/dropbear"
