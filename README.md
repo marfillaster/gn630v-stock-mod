@@ -12,7 +12,7 @@ The repository contains no vendor firmware. You build the image from the stock b
 - `/usr/script/gn630v_ssh.sh`, started in the background near the end of `/usr/etc/init.d/rcS`. It:
   - keeps host keys (`ed25519`, `ecdsa-p384`) and `authorized_keys` in `/usr/ubifs/dropbear/`, the jffs2 partition stock mounts read-write;
   - seeds `authorized_keys` from the key file you give `build.sh`;
-  - runs Dropbear with **public-key login only** (`-s`), as `admin` (uid 0, the only stock account);
+  - runs Dropbear with **public-key login only** (`-s`). Stock writes its web UI accounts into `/etc/passwd` as system accounts, all uid 0 with `/bin/sh` (on the Converge units: `admin`, `user` and `user3`). Their web passwords do not open SSH. The one `authorized_keys` serves every user name, so your key gives the same root shell as `admin`, `user` or `user3`. Those weak web passwords still work as root on the serial console; change them in the web UI;
   - keeps SSH **LAN-only** in two ways. Dropbear listens on `br0`'s IPv4 address alone (no IPv6 listener). Two rules at the top of `INPUT` accept tcp/22 from `br+` (the LAN bridges, Wi-Fi included) and drop it from everything else. Both are needed: the stock IPv4 `INPUT` policy is `ACCEPT` and its WAN rules (`nas*`) drop only its own service ports, not 22, and Linux accepts packets for the LAN address on any interface;
   - every 10 seconds, restarts Dropbear if it has exited or the LAN address changed, and puts its rules back at the top of `INPUT`, in order, if stock rebuilt its iptables chains. The rules are listed in `/usr/script/gn630v_rules.sh`.
 - Optional, with `build.sh --block-isp-inbound`: no management from the ISP side. Rules on the WAN interfaces (`nas+`, and `ppp+` for PPPoE) drop new inbound TCP and UDP 7547. That covers TR-069 connection requests (tcp/udp 7547, which the stock firewall accepts from the WAN), the web UI on 80/443 (which it opens to the TR-069 management VLAN), and any other inbound TCP to the ONT. Forwarded traffic is not touched. The ONT still runs TR-069 outbound: it informs the ACS every interval, and the ACS can read and change settings in those sessions. What stops is the ISP starting a session or opening the web UI on demand, so an app that refreshes ONT data when opened (such as Converge's) shows data from the last periodic inform. IPv6 needs no rule: the stock `INPUT_SPI` chain already drops new connections that do not come from the LAN.
@@ -84,7 +84,7 @@ If the session is cut before step 2, the device boots AlphaWRT again; run the sc
 1. Reboot the bootstrap (or power-cycle it). It comes up on stock.
 2. In the stock web UI, upload `dist/gn630v-…-ssh-tclinux.bin` on the firmware upgrade page. Stock writes it over the bootstrap's bank, switches to it and reboots. The original stock bank is not written.
 3. The modded image boots in trial mode: early in boot it points the next boot back at stock, so a reboot or power loss returns to stock.
-4. Log in: `ssh admin@<ONT LAN address>`, the address of the stock web UI, and check:
+4. Log in: `ssh admin@<ONT LAN address>`, the address of the stock web UI (`admin` is uid 0: a root shell), and check:
    ```sh
    gn630v-bootbank
    # running:   bank B (HDR2 7.3.267.700_v013)
