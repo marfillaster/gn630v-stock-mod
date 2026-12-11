@@ -9,7 +9,8 @@
 # The boot flag is one ASCII byte, '0' (bank A, tclinux) or '1' (bank B,
 # tclinux_slave), at offset 0x200000 of the reservearea partition; erased
 # counts as bank A. It is read and written with the vendor mtd tool exactly as
-# the stock firmware's own blapi_pon_get_boot_flag/set_bootFlag_to_flash do.
+# the stock firmware's own blapi_pon_get_boot_flag/set_bootFlag_to_flash do
+# (-q -q: the vendor tool otherwise prints progress past any redirection).
 
 # GN630V_* overrides exist for tests/test-bootbank.sh only
 MTD="${GN630V_MTD:-/userfs/bin/mtd}"
@@ -30,7 +31,7 @@ running() { sed -n 's/.*[[:space:]]bootflag=\([01]\).*/\1/p' "$CMDLINE"; }
 
 read_flag() {
 	rm -f /tmp/gn630v_flag_read
-	$MTD readflash /tmp/gn630v_flag_read 1 $OFF reservearea >/dev/null 2>&1 || return 1
+	$MTD -q -q readflash /tmp/gn630v_flag_read 1 $OFF reservearea >/dev/null 2>&1 || return 1
 	case "$(dd if=/tmp/gn630v_flag_read bs=1 count=1 2>/dev/null)" in
 	1) echo 1 ;;
 	*) echo 0 ;;
@@ -39,7 +40,7 @@ read_flag() {
 
 write_flag() {
 	echo "$1" > /tmp/gn630v_flag
-	$MTD writeflash /tmp/gn630v_flag 1 $OFF reservearea >/dev/null 2>&1 || return 1
+	$MTD -q -q writeflash /tmp/gn630v_flag 1 $OFF reservearea >/dev/null 2>&1 || return 1
 	[ "$(read_flag)" = "$1" ]
 }
 
@@ -49,7 +50,7 @@ letter() { [ "$1" = 1 ] && echo B || echo A; }
 # "<magic> <version>" of a bank's HDR2 header
 bank_header() {
 	rm -f /tmp/gn630v_hdr
-	$MTD readflash /tmp/gn630v_hdr 48 0 "$(part "$1")" >/dev/null 2>&1 || return 1
+	$MTD -q -q readflash /tmp/gn630v_hdr 48 0 "$(part "$1")" >/dev/null 2>&1 || return 1
 	magic=$(dd if=/tmp/gn630v_hdr bs=1 count=4 2>/dev/null)
 	ver=$(dd if=/tmp/gn630v_hdr bs=1 skip=16 count=32 2>/dev/null | head -n 1)
 	echo "$magic $ver"

@@ -11,7 +11,8 @@ export GN630V_LOG="$T/log" GN630V_MTD="$T/mtd" GN630V_CMDLINE="$T/cmdline" GN630
 
 cat > "$T/mtd" <<EOS
 #!/bin/sh
-# mtd readflash|writeflash <file> <n> <offset> <device>
+# mtd [-q ...] readflash|writeflash <file> <n> <offset> <device>
+while [ "\$1" = -q ]; do shift; done
 case "\$1" in
 readflash)  dd if="$T/part/\$5" of="\$2" bs=1 skip="\$4" count="\$3" 2>/dev/null ;;
 writeflash) dd if="\$2" of="$T/part/\$5" bs=1 seek="\$4" count="\$3" conv=notrunc 2>/dev/null ;;
