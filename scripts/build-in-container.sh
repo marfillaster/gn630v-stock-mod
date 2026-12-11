@@ -24,17 +24,25 @@ ln -s dropbearmulti "$R/usr/sbin/dropbear"
 ln -s ../sbin/dropbearmulti "$R/usr/bin/dropbearkey"
 ln -s ../sbin/dropbearmulti "$R/usr/bin/scp"
 install -m 755 /repo/overlay/usr/script/gn630v_ssh.sh "$R/usr/script/gn630v_ssh.sh"
+install -m 755 /repo/overlay/usr/bin/gn630v-bootbank "$R/usr/bin/gn630v-bootbank"
 mkdir -p "$R/usr/etc/dropbear"
 install -m 600 "$IN/authorized_keys" "$R/usr/etc/dropbear/authorized_keys"
-printf '%s\n' "$MOD_VERSION" > "$R/usr/etc/gn630v-stock-mod.version"
+# a build ID ties "gn630v-bootbank keep" to this exact build
+printf '%s build %s\n' "$MOD_VERSION" "$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')" > "$R/usr/etc/gn630v-stock-mod.version"
 python3 - "$R/usr/etc/init.d/rcS" <<'PY'
 import sys
 p = sys.argv[1]
 s = open(p).read()
+assert "gn630v" not in s, "rcS already has the mod's hooks"
+# Trial boot: right after /usr/ubifs is mounted (it holds the keep marker),
+# point the next boot back at the other bank unless this build is kept.
+trial = "\n# gn630v-stock-mod: trial boot unless kept (gn630v-bootbank)\n/usr/bin/gn630v-bootbank boot &\n"
+anchor = '\techo "!!!!!!!!!!WARNING:mount ubifs jffs2 fail!,mtd9 is reservearea!!!!!!!!!!!"\nfi\n'
+assert s.count(anchor) == 1, "rcS: /usr/ubifs mount block not found"
+s = s.replace(anchor, anchor + trial)
 hook = "# gn630v-stock-mod: Dropbear SSH (LAN, public key only)\n/usr/script/gn630v_ssh.sh &\n\n"
 anchor = 'if [ "$TCSUPPORT_WLAN" != "" ] ;then\necho "dut_status:loading" > /tmp/startup_finished'
 assert s.count(anchor) == 1, "rcS: startup_finished block not found"
-assert "gn630v_ssh.sh" not in s, "rcS already has the hook"
 open(p, "w").write(s.replace(anchor, hook + anchor))
 PY
 

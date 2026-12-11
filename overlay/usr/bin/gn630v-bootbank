@@ -1,0 +1,99 @@
+#!/bin/sh
+# gn630v-bootbank: choose the bank U-Boot boots next on the GN630V stock firmware.
+#
+#   gn630v-bootbank          show the running bank, the next boot and both banks
+#   gn630v-bootbank keep     keep booting the running (modded) bank
+#   gn630v-bootbank stock    boot the other bank next (the original stock); trial mode again
+#   gn630v-bootbank boot     run from rcS: unless this build is kept, boot the other bank next
+#
+# The boot flag is one ASCII byte, '0' (bank A, tclinux) or '1' (bank B,
+# tclinux_slave), at offset 0x200000 of the reservearea partition; erased
+# counts as bank A. It is read and written with the vendor mtd tool exactly as
+# the stock firmware's own blapi_pon_get_boot_flag/set_bootFlag_to_flash do.
+
+# GN630V_* overrides exist for tests/test-bootbank.sh only
+MTD="${GN630V_MTD:-/userfs/bin/mtd}"
+CMDLINE="${GN630V_CMDLINE:-/proc/cmdline}"
+MOUNTS="${GN630V_MOUNTS:-/proc/mounts}"
+STATE="${GN630V_STATE:-/usr/ubifs/gn630v-stock-mod}"
+ID="$(cat "${GN630V_VERSION:-/usr/etc/gn630v-stock-mod.version}" 2>/dev/null)"
+OFF=2097152
+
+log() { echo "gn630v-bootbank: $*"; echo "gn630v-bootbank: $*" 2>/dev/null >/dev/console; }
+die() { log "$*"; exit 1; }
+
+running() { sed -n 's/.*[[:space:]]bootflag=\([01]\).*/\1/p' "$CMDLINE"; }
+
+read_flag() {
+	rm -f /tmp/gn630v_flag_read
+	$MTD readflash /tmp/gn630v_flag_read 1 $OFF reservearea >/dev/null 2>&1 || return 1
+	case "$(dd if=/tmp/gn630v_flag_read bs=1 count=1 2>/dev/null)" in
+	1) echo 1 ;;
+	*) echo 0 ;;
+	esac
+}
+
+write_flag() {
+	echo "$1" > /tmp/gn630v_flag
+	$MTD writeflash /tmp/gn630v_flag 1 $OFF reservearea >/dev/null 2>&1 || return 1
+	[ "$(read_flag)" = "$1" ]
+}
+
+part() { [ "$1" = 1 ] && echo tclinux_slave || echo tclinux; }
+letter() { [ "$1" = 1 ] && echo B || echo A; }
+
+# "<magic> <version>" of a bank's HDR2 header
+bank_header() {
+	rm -f /tmp/gn630v_hdr
+	$MTD readflash /tmp/gn630v_hdr 48 0 "$(part "$1")" >/dev/null 2>&1 || return 1
+	magic=$(dd if=/tmp/gn630v_hdr bs=1 count=4 2>/dev/null)
+	ver=$(dd if=/tmp/gn630v_hdr bs=1 skip=16 count=32 2>/dev/null | head -n 1)
+	echo "$magic $ver"
+}
+
+kept() { [ -f "$STATE/keep" ] && [ "$(cat "$STATE/keep")" = "$1|$ID" ]; }
+
+r=$(running)
+[ "$r" = 0 ] || [ "$r" = 1 ] || die "no bootflag= on the kernel command line"
+o=$((1 - r))
+
+case "$1" in
+"")
+	n=$(read_flag) || die "cannot read the boot flag"
+	echo "running:   bank $(letter "$r") ($(bank_header "$r"))"
+	echo "next boot: bank $(letter "$n")"
+	echo "other:     bank $(letter "$o") ($(bank_header "$o"))"
+	if kept "$r"; then echo "mode:      kept (this build boots until you run: gn630v-bootbank stock)"
+	elif [ "$n" = "$o" ]; then echo "mode:      trial (a reboot returns to bank $(letter "$o"); keep it with: gn630v-bootbank keep)"
+	else echo "mode:      not kept, but the boot-time switch to bank $(letter "$o") did not happen (see the console log); a reboot stays here"; fi
+	;;
+keep)
+	grep -q ' /usr/ubifs ' "$MOUNTS" || die "/usr/ubifs is not mounted; cannot keep this build"
+	mkdir -p "$STATE" || die "cannot create $STATE"
+	write_flag "$r" || die "writing the boot flag failed"
+	echo "$r|$ID" > "$STATE/keep"
+	sync
+	echo "next boot: bank $(letter "$r") (this build), kept"
+	;;
+stock)
+	case "$(bank_header "$o")" in HDR2\ *) ;; *) die "bank $(letter "$o") holds no image; not switching" ;; esac
+	write_flag "$o" || die "writing the boot flag failed"
+	rm -f "$STATE/keep"
+	sync
+	echo "next boot: bank $(letter "$o") ($(bank_header "$o")). Reboot to switch."
+	;;
+boot)
+	if kept "$r"; then log "bank $(letter "$r") is kept"; exit 0; fi
+	n=$(read_flag) || die "cannot read the boot flag; leaving it"
+	# U-Boot booted bank $r because the flag said so: a different value means
+	# the flag is not where expected (or was already moved), so never write.
+	[ "$n" = "$r" ] || { log "flag already points at bank $(letter "$n"); leaving it"; exit 0; }
+	case "$(bank_header "$o")" in HDR2\ *) ;; *) die "bank $(letter "$o") holds no image; staying on bank $(letter "$r")" ;; esac
+	write_flag "$o" || die "writing the boot flag failed"
+	log "trial boot: the next boot returns to bank $(letter "$o"); run 'gn630v-bootbank keep' to keep this build"
+	;;
+*)
+	echo "usage: gn630v-bootbank [keep|stock]" >&2
+	exit 1
+	;;
+esac

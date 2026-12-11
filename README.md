@@ -1,6 +1,6 @@
 # gn630v-stock-mod
 
-Adds a Dropbear SSH server to the stock firmware of the **Skyworth GN630V** GPON ONT (EcoNet/Airoha EN7523, the AX3000 board `5800-2ATEN22`). The result is a stock image you install from the stock web UI into the inactive bank, so the original stock bank stays as it is. Getting there takes three stages: a one-time AlphaWRT bootstrap to read the stock bank, the build, and the install, all without UART.
+Adds a Dropbear SSH server to the stock firmware of the **Skyworth GN630V** GPON ONT (EcoNet/Airoha EN7523, the AX3000 board `5800-2ATEN22`). The result is a stock image you install from the stock web UI into the inactive bank, so the original stock bank stays as it is. Getting there takes four stages, all without UART: a one-time AlphaWRT bootstrap to read the stock bank, the build, a trial install that returns to stock on the next reboot, and `gn630v-bootbank keep` to make it permanent.
 
 Stock has no SSH server, and its build flags keep telnet off. This mod changes nothing else: the web UI, OMCI, TR-069, Wi-Fi and the header versions the OLT sees are the stock ones.
 
@@ -14,14 +14,19 @@ The repository contains no vendor firmware. You build the image from the stock b
   - seeds `authorized_keys` from the key file you give `build.sh`;
   - runs Dropbear on port 22 with **public-key login only** (`-s`), as `admin` (uid 0, the only stock account);
   - every minute, restarts Dropbear if it has exited and keeps one `ACCEPT` rule for tcp/22 from `br+` (the LAN bridges) at the top of `INPUT`, since stock rebuilds its iptables chains when its configuration changes.
-- `/usr/etc/gn630v-stock-mod.version`.
+- `/usr/bin/gn630v-bootbank`, which picks the bank U-Boot boots next. It reads and writes the boot flag (one byte at offset `0x200000` of `reservearea`) with the vendor `/userfs/bin/mtd`, the same commands the stock firmware uses for its own bank switch.
+  - `gn630v-bootbank boot` runs from `rcS` right after `/usr/ubifs` is mounted. Unless this build is kept, it points the next boot back at the other bank, the original stock. So the modded image boots in **trial mode**: a reboot or power loss returns to stock. It only writes after checking that the flag matches the bank U-Boot booted (`bootflag=` on the kernel command line) and that the other bank holds an image.
+  - `gn630v-bootbank keep` makes the running build permanent: it points the flag at this bank and records the build ID in `/usr/ubifs/gn630v-stock-mod/keep`. A newly installed build starts in trial mode again.
+  - `gn630v-bootbank stock` points the next boot at the original stock bank and drops the keep marker.
+  - `gn630v-bootbank` on its own shows the running bank, the next boot and the mode.
+- `/usr/etc/gn630v-stock-mod.version`, with a per-build ID.
 
 ## How the image is built
 
 A stock bank is a 256-byte `HDR2` header and a FIT holding `fdt@1`, `kernel@1` and `filesystem@1`, a squashfs rootfs. `build.sh`:
 
 1. Reads the stock bank, from a GN630V running AlphaWRT over SSH or from a file, and saves it under `stock/`.
-2. Unpacks the rootfs, adds the files above and the `rcS` hook, and repacks it with LZMA `lc=0 lp=2 pb=2`, 128 KiB blocks and no xattrs, matching stock. Upstream `mksquashfs` cannot set those LZMA options, so the build container patches squashfs-tools 4.6.1.
+2. Unpacks the rootfs, adds the files above and the two `rcS` hooks, and repacks it with LZMA `lc=0 lp=2 pb=2`, 128 KiB blocks and no xattrs, matching stock. Upstream `mksquashfs` cannot set those LZMA options, so the build container patches squashfs-tools 4.6.1.
 3. Replaces `filesystem@1`. It is the last image in the FIT, so the rootfs stays at the same offset, and only its sha1, the FDT sizes and the HDR2 length, rootfs length and CRC change. U-Boot reads each bank's FIT at boot and passes the rootfs offset and length to the kernel (`tclinux_info=`), so a resized rootfs needs no kernel change.
 4. Checks the result the way the stock web UI and U-Boot do: `scripts/tclinux.py verify`.
 
@@ -70,18 +75,39 @@ If the session is cut before step 2, the device boots AlphaWRT again; run the sc
 ./build.sh --from-file stock/7.3.267.700_v013-V1.0.0.1-9b307e89-tclinux.bin --authorized-keys ~/.ssh/id_ed25519.pub
 ```
 
-## Stage 3: install
+## Stage 3: install (trial boot)
 
 1. Reboot the bootstrap (or power-cycle it). It comes up on stock.
 2. In the stock web UI, upload `dist/gn630v-…-ssh-tclinux.bin` on the firmware upgrade page. Stock writes it over the bootstrap's bank, switches to it and reboots. The original stock bank is not written.
-3. Plug the fibre back in.
-4. Log in: `ssh admin@<ONT LAN address>`, the address of the stock web UI.
+3. The modded image boots in trial mode: early in boot it points the next boot back at stock, so a reboot or power loss returns to stock.
+4. Log in: `ssh admin@<ONT LAN address>`, the address of the stock web UI, and check:
+   ```sh
+   gn630v-bootbank
+   # running:   bank B (HDR2 7.3.267.700_v013)
+   # next boot: bank A
+   # other:     bank A (HDR2 7.3.267.700_v013)
+   # mode:      trial (a reboot returns to bank A; keep it with: gn630v-bootbank keep)
+   ```
+5. Plug the fibre back in.
+
+## Stage 4: keep it
+
+When the modded image works for you, make it permanent over SSH:
+
+```sh
+gn630v-bootbank keep
+```
+
+From then on it boots the modded bank until you run `gn630v-bootbank stock`. Each new build starts in trial mode again, so repeat this after installing an update.
+
+In trial mode the boot flag points at the stock bank while the modded one runs. The stock OMCI agent reads the flag when it starts, so it may report the stock bank as the active image to the OLT. Both banks carry the same firmware version, so the OLT sees the same version either way.
 
 ## If something goes wrong
 
-- **SSH does not answer but the stock web UI does:** upload the saved `stock/…-tclinux.bin` in the web UI (see [Revert](#revert)). The usual causes are a LAN bridge not named `br…` or a stock ACL rule that drops the port before `INPUT`.
+- **SSH does not answer:** reboot or power-cycle the ONT. A build that is not kept returns to stock. The usual causes are a LAN bridge not named `br…` or a stock ACL rule that drops the port before `INPUT`.
+- **`gn630v-bootbank` says the boot-time switch did not happen:** the next boot still goes to the modded bank. Run `gn630v-bootbank stock` to arm the return to stock, or keep the build.
 - **Host key changes on every boot:** `/usr/ubifs` was not mounted, and the script fell back to `/tmp/dropbear`.
-- **The modded image does not boot at all:** this is the one case that needs the UART console (header `JM01`, 115200 8N1, 3.3 V) and the AlphaWRT [recovery steps](https://github.com/idiazraz/gn630v-alphawrt/blob/main/docs/RECOVERY.md). U-Boot switches banks by itself only when it cannot parse an image. The mod keeps the stock kernel, device tree and files, adds files, and repacks the rootfs with the stock compression settings, so this would take the stock kernel failing to read the repacked rootfs. The Dropbear start script runs in the background and cannot hold up boot.
+- **The modded image does not boot at all:** the trial switch runs from `rcS`, so a failure before `rcS` (the stock kernel unable to read the repacked rootfs) leaves the flag on the modded bank. That is the one case that needs the UART console (header `JM01`, 115200 8N1, 3.3 V) and the AlphaWRT [recovery steps](https://github.com/idiazraz/gn630v-alphawrt/blob/main/docs/RECOVERY.md); U-Boot switches banks by itself only when it cannot parse an image. The mod keeps the stock kernel, device tree and files, adds files, and repacks the rootfs with the stock compression settings. Anything that fails after the start of `rcS` is undone by a reboot.
 
 ## Manage keys
 
@@ -89,7 +115,9 @@ If the session is cut before step 2, the device boots AlphaWRT again; run the sc
 
 ## Revert
 
-Upload the saved stock image, `stock/<version>-<customer-version>-<sha>-tclinux.bin`, in the web UI of the modded firmware. It is the original bank, so the web UI writes the same stock bytes into the inactive bank, the original stock one, and boots it.
+- **Trial build:** reboot.
+- **Kept build:** `gn630v-bootbank stock`, then `reboot`.
+- **Without SSH:** upload the saved `stock/…-tclinux.bin` in the web UI of the modded firmware. It is the original bank, so the web UI writes the same stock bytes into the inactive bank, the original stock one, and boots it.
 
 To go back to AlphaWRT, revert to stock first, then upload the AlphaWRT `*-tclinux-factory.bin` from the stock web UI: it replaces the modded bank. Uploading it from the modded firmware would overwrite the original stock bank instead.
 
